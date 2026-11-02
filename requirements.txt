@@ -1,0 +1,5 @@
+# The desktop viewer uses only the Python standard library (3.8+): nothing to install.
+# The Android app is built with BeeWare; see BUILDING.md (pip install briefcase).
+
+# Optional: Bluetooth wake for scopes that hide their WiFi (EarVision "softish-")
+# bleak

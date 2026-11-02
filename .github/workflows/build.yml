@@ -1,0 +1,23 @@
+# Checks every push and pull request: the code compiles and the end-to-end
+# smoke test passes against the simulated scope (no hardware needed).
+name: Test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile
+        run: python -m compileall -q src tests
+      - name: Smoke test (simulated NE7 scope)
+        run: python tests/test_smoke.py
+      - name: Camera family tests (simulators)
+        run: python tests/test_families.py

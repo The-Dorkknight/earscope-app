@@ -1,6 +1,6 @@
 # Third-party notices
 
-The Tmu Ear Violator 4000 Streamer is released under the [PolyForm Noncommercial License 1.0.0](LICENSE).
+The Tmu Ear Violator 4000 Streamer is released under the [PolyForm Noncommercial License 1.0.0](LICENSE.md).
 It builds on the work below.
 
 ## Camera protocols: haxko/NE3-Scope
@@ -14,6 +14,55 @@ packet layouts and the command bytes in `src/earscope/ne3web.py`.
 
 WTFPL has no conditions, so no notice is required. It's credited here because
 this project wouldn't exist without it.
+
+## Camera protocols: other families
+
+The Wifiview, Soulear, EarVision (JEGOAT) and EarFairy protocols in
+`src/earscope/families.py` were written from the protocol descriptions and
+source comments published by:
+
+- [rbeilvert/otoscope](https://github.com/rbeilvert/otoscope) (GPL-3.0): an
+  Android app that documents all four families, including the Bluetooth "knock"
+  for EarVision scopes. **No code was copied**; only protocol facts (ports,
+  byte layouts, command bytes) were used and everything was re-implemented in
+  Python. If you copy code from that project you take on its GPL terms.
+- [HeikoGr/wifi-cam-proxy](https://github.com/HeikoGr/wifi-cam-proxy) and
+  [king-cake/otoscope](https://github.com/king-cake/otoscope): the Soulear
+  (i4season) protocol.
+- [SeanPesce/Suear-Web-Viewer](https://github.com/SeanPesce/Suear-Web-Viewer) and
+  [TJRSchmidbauer/wifi-otoscope-viewer](https://github.com/TJRSchmidbauer/wifi-otoscope-viewer):
+  earlier viewers for the Beken-based Soulear/Suear scopes.
+
+For the microscope, borescope and endoscope families (`microscopes.py`), again
+only protocol facts were taken and everything was re-implemented:
+
+- **MaxSee / MAX-VIEW / JoyHonest (JHCMD):** [czietz/wifimicroscope](https://github.com/czietz/wifimicroscope)
+  (BSD-2-Clause) and Christian Zietz's article
+  [Reverse-engineering a Wifi microscope](https://www.chzsoft.de/site/hardware/reverse-engineering-a-wifi-microscope/);
+  also [loehnertj/maxsee_viewer](https://github.com/loehnertj/maxsee_viewer) (MIT) and the
+  packet details in [HeikoGr/wifi-cam-proxy](https://github.com/HeikoGr/wifi-cam-proxy) (MIT)
+  (out-of-order packets, the 16-byte block in the first packet).
+- **Depstech-style borescopes:** [n8henrie's WiFi-endoscope series](https://n8henrie.com/2019/02/reverse-engineering-my-wifi-endoscope-part-4/),
+  [mplough's borescope post](https://mplough.github.io/2019/12/14/borescope.html),
+  [mkarr/boroscope_stream_fixer](https://github.com/mkarr/boroscope_stream_fixer) (MIT) and its
+  [write-up](https://mkarr.github.io/20200616_boroscope.html) (the "BoundaryS" frames and the inverted byte), and
+  [jagheterfredrik/depstech-wf070-stream](https://github.com/jagheterfredrik/depstech-wf070-stream)
+  (the newer UDP firmware; that repository has no licence file, so nothing was copied from it).
+- **Appotech AX3268 endoscopes (YPC99, Kerui):** [jonikaki-collab/CameraCID](https://github.com/jonikaki-collab/CameraCID)
+  and the [Kerui security write-up](https://utkusen.com/blog/multiple-vulnerabilities-on-kerui-endoscope-camera) it cites.
+- **MS5 microscope (covered by the Soulear family):** [Fyfar/ms5-wifi-microscope](https://github.com/Fyfar/ms5-wifi-microscope) (MIT)
+  and [Hackaday: Reverse Engineering a WiFi Microscope MS5](https://hackaday.io/project/206057-reverse-engineering-a-wifi-microscope-ms5).
+- **Novatek cameras:** [nutsey/novatek-web-api-commands](https://github.com/nutsey/novatek-web-api-commands) and the
+  [DashCamTalk threads](https://dashcamtalk.com/forum/threads/how-to-access-the-a129-over-wi-fi-without-the-viofo-app.37279/)
+  on the web API and the MJPEG port.
+
+Facts about protocols aren't copyrightable, but the work of finding them is
+substantial: please credit and support these projects.
+
+## Optional
+
+- [bleak](https://github.com/hbldh/bleak) (MIT): Bluetooth Low Energy for the
+  "Wake scope" step. Not bundled; installed by the user with `pip`.
 
 ## Bundled in the Android app
 

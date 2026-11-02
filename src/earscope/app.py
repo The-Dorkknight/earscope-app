@@ -1,5 +1,5 @@
 # Required Notice: Copyright (c) 2026 Matthew Armstrong (https://github.com/The-Dorkknight)
-# Licensed under the PolyForm Noncommercial License 1.0.0 (see LICENSE). No warranty.
+# Licensed under the PolyForm Noncommercial License 1.0.0 (see LICENSE.md). No warranty.
 """
 Tmu Ear Violator 4000 Streamer - Android wrapper around ne3web.py.
 
@@ -182,7 +182,7 @@ class EarScope(toga.App):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         port = server.server_address[1]
 
-        self.main_window = toga.MainWindow(title=self.formal_name)
+        self.main_window = toga.MainWindow(title=f"{self.formal_name} v{ne3web.VERSION} (Built {ne3web.BUILD_DATE})")
         self.main_window.content = toga.WebView(
             url=f"http://127.0.0.1:{port}/", style=Pack(flex=1)
         )

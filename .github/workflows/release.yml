@@ -1,0 +1,30 @@
+# Fills the Releases page by itself: on every push to main (and on a v* tag, or
+# the "Run workflow" button) it creates release v<version> if it doesn't exist
+# yet. The version comes from pyproject.toml, so no manual tagging is needed.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the release if this version has none
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(python3 -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['tool']['briefcase']['version'])")
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "Release v$VERSION already exists."
+          else
+            gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Tmu Ear Violator 4000 Streamer $VERSION" \
+              --generate-notes
+          fi

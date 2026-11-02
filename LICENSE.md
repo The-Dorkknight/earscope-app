@@ -1,4 +1,4 @@
-Required Notice: Copyright (c) 2026 Matthew Armstrong (https://github.com/The-Dorkknight)
+Required Notice: Copyright Matthew Armstrong (https://github.com/The-Dorkknight)
 
 # PolyForm Noncommercial License 1.0.0
 

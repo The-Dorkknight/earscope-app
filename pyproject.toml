@@ -1,18 +1,18 @@
 [tool.briefcase]
 project_name = "Tmu Ear Violator 4000 Streamer"
 bundle = "io.github.the_dorkknight"
-version = "1.0.0"
+version = "1.2.3"
 license = "PolyForm-Noncommercial-1.0.0"
-license-files = ["LICENSE"]
+license-files = ["LICENSE.md"]
 author = "Matthew Armstrong"
 author_email = "The-Dorkknight@users.noreply.github.com"
-url = "https://github.com/The-Dorkknight/ear-violator-4000"
+url = "https://github.com/The-Dorkknight/earscope-app"
 
 [tool.briefcase.app.earscope]
 formal_name = "Tmu Ear Violator 4000 Streamer"
-description = "Source-available viewer for HNDEC NE3/NE7 WiFi ear cameras (no vendor app)"
-long_description = """Streams video from cheap HNDEC-xxxx WiFi ear cameras without
-the vendor 'SL ylz' app. No trackers, no analytics, no internet access needed."""
+description = "Source-available viewer for WiFi ear cameras (NE3, NE7, Wifiview, Soulear, EarVision, EarFairy) and WiFi microscopes / borescopes; no vendor app"
+long_description = """Streams video from cheap WiFi ear cameras (HNDEC, EarVision, Soulear, Cooleer...), microscopes (MAX-VIEW, MS5) and borescopes (Depstech...) without
+the vendor apps. No trackers, no analytics, no internet access needed."""
 icon = "icons/earviolator"   # icons/earviolator-{square,round,adaptive}-<size>.png
 sources = ["src/earscope"]
 requires = []   # the streamer itself is pure standard-library Python

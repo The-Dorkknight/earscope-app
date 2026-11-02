@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Tmu Ear Violator 4000 Streamer</title>
-<meta name="description" content="Free viewer for cheap HNDEC WiFi ear cameras. No vendor app, no trackers. Android, Windows, macOS and Linux.">
+<meta name="description" content="Free viewer for cheap WiFi ear cameras, microscopes and borescopes (HNDEC, Wifiview, i4season, EarVision, EarFairy, MAX-VIEW, Depstech and more). No vendor app, no trackers. Android, Windows, macOS and Linux.">
 <meta name="author" content="Matthew Armstrong">
 <meta property="og:title" content="Tmu Ear Violator 4000 Streamer">
 <meta property="og:description" content="Use your cheap WiFi ear camera without the vendor app. Free, no trackers.">
@@ -122,8 +122,7 @@ footer p{margin:0 0 6px}
 <section id="device" class="photos" hidden>
   <div class="wrap">
     <h2>The hardware</h2>
-    <p class="mut">One of the many WiFi ear cameras that broadcast an <code>HNDEC-xxxxxx</code> network
-      and normally need the "SL ylz" app.</p>
+    <p class="mut">Works with WiFi ear cameras that broadcast an <code>HNDEC-xxxxxx</code> network (tested on real hardware), and, from simulators only so far, Wifiview, i4season (including the MS5 microscope), EarVision <code>softish-</code>, EarFairy <code>Cooleer_</code>, MAX-VIEW / MaxSee microscopes, Depstech-style borescopes, Appotech endoscopes, ESP32-CAM style MJPEG cameras and Novatek cameras. Scopes that hide their WiFi can be woken over Bluetooth on desktop (needs <code>pip install bleak</code>). These cameras normally need a vendor app such as "SL ylz".</p>
     <div class="gallery">
       <figure><img src="images/unit.jpg" alt="The ear camera"><figcaption>The scope</figcaption></figure>
       <figure><img src="images/unit-2.jpg" alt="The ear camera, another angle"><figcaption>Tip and light ring</figcaption></figure>
@@ -181,11 +180,11 @@ footer p{margin:0 0 6px}
         <h3>Windows, macOS, Linux</h3>
         <ol class="steps">
           <li>Install Python 3.8 or newer if you don't have it.</li>
-          <li>Download <a data-link="script" href="#"><code>ne3web.py</code></a> (right-click → Save link as).</li>
+          <li>Download the project (<b>Code → Download ZIP</b>) and unzip it.</li>
           <li>Join the scope's <code>HNDEC-xxxx</code> WiFi.</li>
-          <li>Run it. A browser tab opens with the picture.</li>
+          <li>Double-click <code>TmuEarViolator4000-Linux.sh</code>, <code>-Windows.bat</code> or <code>-Mac.command</code>. A browser tab opens with the picture.</li>
         </ol>
-        <pre><code>python3 ne3web.py</code></pre>
+        <pre><code>python3 src/earscope/ne3web.py</code></pre>
         <p class="mut">A plain MJPEG stream for VLC or OBS is at <code>http://localhost:8080/stream.mjpg</code>.</p>
       </div>
     </div>
@@ -247,7 +246,7 @@ footer p{margin:0 0 6px}
 // Work out the GitHub repo from the Pages address (user.github.io/repo),
 // so links keep working if the repo is renamed or forked.
 (function(){
-  var owner = "The-Dorkknight", repo = "ear-violator-4000";
+  var owner = "The-Dorkknight", repo = "earscope-app";
   var h = location.hostname, seg = location.pathname.split("/").filter(Boolean);
   if (/\.github\.io$/.test(h)) { owner = h.split(".")[0]; if (seg[0]) repo = seg[0]; }
   var base = "https://github.com/" + owner + "/" + repo;
@@ -255,7 +254,7 @@ footer p{margin:0 0 6px}
     repo: base,
     releases: base + "/releases/latest",
     script: base + "/raw/main/src/earscope/ne3web.py",
-    license: base + "/blob/main/LICENSE",
+    license: base + "/blob/main/LICENSE.md",
     notices: base + "/blob/main/THIRD_PARTY.md"
   };
   document.querySelectorAll("[data-link]").forEach(function(a){

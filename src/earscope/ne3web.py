@@ -13,7 +13,7 @@ Android via Termux. Protocol based on the reverse engineering in
 https://github.com/haxko/NE3-Scope (WTFPL).
 
 Required Notice: Copyright (c) 2026 Matthew Armstrong (https://github.com/The-Dorkknight)
-Licensed under the PolyForm Noncommercial License 1.0.0 (see LICENSE). No warranty.
+Licensed under the PolyForm Noncommercial License 1.0.0 (see LICENSE.md). No warranty.
 
 Endpoints:
   /             viewer UI (auto-rotate, mirror, zoom, circle mask, snapshot, record)
@@ -21,7 +21,8 @@ Endpoints:
   /snapshot.jpg latest frame
   /status       JSON status
 """
-VERSION = "1.0.0"
+VERSION = "1.2.3"
+BUILD_DATE = "2026-10-15 15:05"
 
 import argparse
 import shlex
@@ -41,6 +42,11 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from math import atan2, degrees
 from urllib.parse import urlparse, parse_qs
+
+try:                                  # as a package (Android app) ...
+    from . import families
+except ImportError:                   # ... or as a plain script next to families.py
+    import families
 
 # --------------------------------------------------------------------------
 # Camera protocol
@@ -186,7 +192,7 @@ class Camera(threading.Thread):
                  socket_hook=None, protocol="auto"):
         super().__init__(daemon=True)
         self.forced_ip = ip                  # None = find it automatically
-        self.protocol_choice = protocol      # "auto", "ne3" or "ne7"
+        self.protocol_choice = protocol      # "auto", "ne3", "ne7" or a families.py name
         self.protocol = None                 # what we actually found
         self.addr = (ip or self.NE3_DEFAULT_IP, port)
         self.bsock = None
@@ -204,12 +210,68 @@ class Camera(threading.Thread):
         self.fps = 0.0
         self.state = "starting"
         self.diagnosing = False
+        self.waking = False
+        self._found_port = None
+        self._found_extra = None
         self._fps_t, self._fps_n = time.time(), 0
         self._reconnect = threading.Event()
         self._hard = threading.Event()     # close + reopen the socket
         self._paused = threading.Event()   # set while diagnostics own the socket
         self._idle = threading.Event()     # set when the loop has noticed the pause
         self._last_err = None
+
+    def log(self, msg):
+        log(msg)
+
+    def new_udp(self, bind_port=0, quiet=False):
+        """A fresh UDP socket (pinned to WiFi on Android) for the families.py loops."""
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        if os.environ.get("EARSCOPE_REUSE_ADDR"):       # test hook: lets the simulators share a port number
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind(("0.0.0.0", bind_port))
+        except OSError:
+            s.close()
+            if quiet:
+                return None
+            raise
+        if self.socket_hook:
+            try:
+                self.socket_hook(s)
+            except Exception as e:
+                log(f"[net] WiFi binding failed: {e}")
+        return s
+
+    def new_tcp(self, ip=None, port=None, timeout=3.0):
+        """A TCP socket (pinned to WiFi on Android); connected if ip and port are given."""
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        if self.socket_hook:
+            try:
+                self.socket_hook(s)
+            except Exception as e:
+                log(f"[net] WiFi binding failed: {e}")
+        if ip is not None:
+            try:
+                s.settimeout(timeout)
+                s.connect((ip, port))
+            except OSError:
+                s.close()
+                raise
+        return s
+
+    def wake(self):
+        """Bluetooth wake for scopes that hide their WiFi (see families.wake_scope)."""
+        if self.waking:
+            return False
+        def job():
+            self.waking = True
+            try:
+                families.wake_scope(log)
+            finally:
+                self.waking = False
+                self._reconnect.set()
+        threading.Thread(target=job, daemon=True).start()
+        return True
 
     # -- outgoing messages ------------------------------------------------
     def _send(self, data, addr=None):
@@ -351,8 +413,10 @@ class Camera(threading.Thread):
                 if self.protocol == "ne3":
                     self.addr = (ip, self.addr[1])
                     self._run_ne3()
-                else:
+                elif self.protocol == "ne7":
                     self._run_ne7(ip)
+                else:
+                    families.run_family(self, self.protocol, ip, self._found_port, self._found_extra)
             except Exception as e:           # keep going whatever happens
                 log(f"[cam] error in {self.protocol} loop: {e!r}")
                 time.sleep(1)
@@ -362,16 +426,23 @@ class Camera(threading.Thread):
     def _candidates(self):
         gws = [gw for _, gw in default_gateways()]
         ips = [self.forced_ip] if self.forced_ip else []
-        ips += [self.NE3_DEFAULT_IP, "192.168.1.1"] + gws
+        ips += [self.NE3_DEFAULT_IP, "192.168.1.1"] + gws + list(families.DEFAULT_IPS)
         return list(dict.fromkeys(ips))
 
     def _detect(self):
         """Say hello in both protocols until one answers -> (protocol, ip)."""
         want = self.protocol_choice
         self.state = "searching"
-        log(f"[cam] looking for the scope ({'NE3 + NE7' if want == 'auto' else want.upper()})...")
+        log(f"[cam] looking for the scope ({'NE3, NE7 and the other known families' if want == 'auto' else want.upper()})...")
         last_send = last_log = 0.0
         t0 = time.time()
+        det = families.Detector(self)
+        try:
+            return self._detect_loop(want, det, last_send, last_log, t0)
+        finally:
+            det.close()
+
+    def _detect_loop(self, want, det, last_send, last_log, t0):
         while True:
             if self._pause_point() or self._interrupted():
                 return None
@@ -389,14 +460,25 @@ class Camera(threading.Thread):
                     for t in dict.fromkeys(targets):
                         for port in self.NE7_DISCOVERY:
                             self._bsend(b"\x66\x39\x01\x01", (t, port))
+                if want == "auto" or want in families.FAMILIES:
+                    for payload, dst in families.probe_packets(cands, None if want == "auto" else want):
+                        self._bsend(payload, dst)
+                if want == "auto" or want in families.FAMILIES:
+                    det.send(cands, want)
                 if self.socket_hook:
                     self._run_hook()
                 last_send = now
+            if (want == "auto" or want in families.FAMILIES) and now - det.last_scan >= det.TCP_EVERY:
+                hit = det.scan(self._candidates(), want, now)
+                if hit:
+                    log(f"[cam] found {hit[0]} scope at {hit[1]}:{hit[2]}")
+                    self._found_port, self._found_extra = hit[2], hit[3]
+                    return hit[0], hit[1]
             if now - last_log > 15 and now - t0 > 5:
                 log("[cam] still looking - is the scope on and are you on its WiFi? "
                     "(Log -> Run diagnostics)")
                 last_log = now
-            ready, _, _ = select.select([self.sock, self.bsock], [], [], 0.2)
+            ready, _, _ = select.select([self.sock, self.bsock] + det.sockets(), [], [], 0.2)
             for sk in ready:
                 try:
                     data, src = sk.recvfrom(4096)
@@ -405,6 +487,18 @@ class Camera(threading.Thread):
                 if sk is self.sock and data[:1] == b"\x93" and want in ("auto", "ne3"):
                     log(f"[cam] found NE3 scope at {src[0]}")
                     return "ne3", src[0]
+                if sk is self.bsock:
+                    fam = families.identify(data, src)
+                    if fam and want in ("auto", fam[0]):
+                        log(f"[cam] found {fam[0]} scope at {fam[1]}:{fam[2]}")
+                        self._found_port, self._found_extra = fam[2], None
+                        return fam[0], fam[1]
+                if sk in det.sockets():
+                    fam = det.identify(sk, data, src, want)
+                    if fam and want in ("auto", fam[0]):
+                        log(f"[cam] found {fam[0]} scope at {fam[1]}")
+                        self._found_port, self._found_extra = fam[2], fam[3]
+                        return fam[0], fam[1]
                 if sk is self.bsock and data[:1] == b"{" and want in ("auto", "ne7"):
                     info = data.decode("utf-8", "replace")
                     try:
@@ -701,7 +795,7 @@ PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#8e9398">
-<title>Tmu Ear Violator 4000 Streamer</title>
+<title>Tmu Ear Violator 4000 Streamer v__VERSION__ (Built __BUILD__)</title>
 <link rel="icon" href="data:image/webp;base64,__FAV__">
 <style>
 :root{
@@ -902,7 +996,7 @@ body.fs.idle{cursor:none}
 <header class="plate">
   <span class="screw tl"></span><span class="screw tr"></span>
   <img class="logo" src="data:image/webp;base64,__LOGO__" alt="Tmu Ear Violator 4000">
-  <div class="idplate"><span class="eng">Otoscopic imaging unit</span><span class="eng">Model 4000 · Rev __VERSION__</span></div>
+  <div class="idplate"><span class="eng">Otoscopic imaging unit</span><span class="eng">Model 4000 · Rev __VERSION__ · __BUILD__</span></div>
   <div class="lcd" id="st" role="status"><span id="dot" class="led"></span><span id="stt">Connecting…</span></div>
   <button id="bRe" title="Restart the connection to the scope">↻<span class="t"> Reconnect</span></button>
 </header>
@@ -919,8 +1013,9 @@ body.fs.idle{cursor:none}
     <div id="msg">
       <img src="data:image/webp;base64,__LOGO__" alt="">
       <div class="big">AWAITING SIGNAL</div>
-      <small>Switch the scope on and join its HNDEC-xxxx WiFi.</small>
+      <small>Switch the scope on and join its WiFi (HNDEC-xxxx, Cooleer_, Soulear-, Maxsee_, MAX-VIEW ...). No WiFi to be seen? Some scopes (EarVision, softish-xxxx) hide it until woken over Bluetooth.</small>
       <button id="bDiag0">Run diagnostics</button>
+      <button id="bWake0" title="For scopes that hide their WiFi until woken over Bluetooth (EarVision / softish-)">Wake scope (Bluetooth)</button>
     </div>
     <div id="fsbar">
       <button id="fsSnap">Snapshot</button>
@@ -953,7 +1048,7 @@ body.fs.idle{cursor:none}
 </footer>
 
 <div id="logp"><div id="logbar"><span class="eng">System log</span>
-  <button id="bDiag">Run diagnostics</button><button id="bRestart" title="Fully restart the viewer and its connection">Restart service</button><button id="bCopy">Copy</button><button id="bClose">Close</button></div>
+  <button id="bDiag">Run diagnostics</button><button id="bWake" title="For scopes that hide their WiFi until woken over Bluetooth">Wake scope (Bluetooth)</button><button id="bRestart" title="Fully restart the viewer and its connection">Restart service</button><button id="bCopy">Copy</button><button id="bProbe" title="Experimental: try likely light commands on the EarVision scope, one every second">Probe light</button><button id="bHit" style="display:none">Light changed!</button><input id="rawHex" placeholder="hex e.g. 30 01 01" size="14" title="Send raw bytes to the scope's control port"><button id="bRaw">Send</button><button id="bPass" style="display:none" title="Copy the scope's WiFi password (from its Bluetooth advert)">Copy WiFi password</button><button id="bClose">Close</button></div>
 <pre id="logt" class="lcd"></pre></div>
 <div id="disc" role="dialog" aria-modal="true" aria-labelledby="discT"><div class="box">
   <h2 id="discT">Before you start</h2>
@@ -1131,17 +1226,32 @@ $('bRe').onclick=async()=>{await post('/reconnect');toast('Reconnecting…')};
 $('bRestart').onclick=async()=>{try{await post('/restart')}catch(e){}toast('Restarting…');openLog()};
 async function diag(){openLog();const r=await post('/diagnose');if(r.status===409)toast('Diagnostics already running')}
 $('bDiag').onclick=diag;$('bDiag0').onclick=diag;
+async function wake(){openLog();const r=await post('/wake');if(r.status===409)toast('Already trying')}
+$('bWake').onclick=wake;$('bWake0').onclick=wake;
 $('bCopy').onclick=async()=>{const txt=$('logt').textContent;
   try{await navigator.clipboard.writeText(txt);toast('Log copied')}
   catch(e){const a=document.createElement('textarea');a.value=txt;document.body.appendChild(a);a.select();
     try{document.execCommand('copy');toast('Log copied')}catch(_){toast('Copy failed - select the text instead')}a.remove()}};
 
+$('bProbe').onclick=()=>post('/probe?a='+(S.probing?'stop':'start'));
+$('bHit').onclick=()=>post('/probe?a=mark');
+$('bRaw').onclick=()=>{const v=$('rawHex').value.trim();if(v)post('/probe?a=raw&hex='+encodeURIComponent(v))};
+$('rawHex').onkeydown=e=>{if(e.key==='Enter')$('bRaw').click()};
+function copyText(txt,done){
+  const fb=()=>{const a=document.createElement('textarea');a.value=txt;document.body.appendChild(a);a.select();
+    try{document.execCommand('copy');toast(done)}catch(_){toast('Copy failed - the password is in the log')}a.remove()};
+  if(navigator.clipboard)navigator.clipboard.writeText(txt).then(()=>toast(done),fb);else fb()}
+$('bPass').onclick=()=>{if(S.pw)copyText(S.pw,'WiFi password copied: '+S.pw)};
 async function status(){
   try{const s=await (await fetch('/status',{cache:'no-store'})).json();
     S.live=s.connected;S.proto=(s.protocol||'').toUpperCase();
+    if(s.protocol==='jegoat'&&!S.jgDone){S.jgDone=true;S.auto=false;$('bAuto').classList.remove('on')}   // its tilt sensor makes the picture swing about; press Auto-level to turn it on
     $('dot').className='led '+(s.connected?'g':'a');
     $('stt').textContent=s.diagnosing?'Running diagnostics…':s.connected?`${S.proto} · ${s.width}×${s.height} · ${s.fps.toFixed(0)} FPS`:s.state==='searching'?'Searching for scope…':`Found ${S.proto} · awaiting video…`;
     $('bDiag').disabled=$('bDiag0').disabled=s.diagnosing;
+    $('bWake').disabled=$('bWake0').disabled=s.waking;
+    S.probing=!!s.probing;$('bProbe').textContent=S.probing?'Stop probe':'Probe light';$('bHit').style.display=S.probing?'':'none';
+    S.pw=s.wake_password||'';$('bPass').style.display=S.pw?'':'none';
     if(!s.connected&&!S.img)msg.style.display='';
   }catch(e){S.live=false;$('dot').className='led r';$('stt').textContent='Server offline'}
   setTimeout(status,1000);
@@ -1154,7 +1264,7 @@ def make_handler(cam, saver=None, app_mode=False, restart=None, immersive=None):
     page = (PAGE.replace("__APP_MODE__", "true" if app_mode else "false")
                 .replace("__LOGO__", LOGO_WEBP_B64).replace("__FAV__", FAVICON_WEBP_B64)
                 .replace("__GRAIN__", GRAIN_WEBP_B64)
-                .replace("__VERSION__", VERSION)).encode()
+                .replace("__VERSION__", VERSION).replace("__BUILD__", BUILD_DATE)).encode()
 
     class H(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -1201,6 +1311,19 @@ def make_handler(cam, saver=None, app_mode=False, restart=None, immersive=None):
                 log("[app] shutting down (another copy is taking over)")
                 threading.Timer(0.2, os._exit, args=(0,)).start()
                 return
+            if u.path == "/wake":
+                if app_mode:
+                    log("[wake] Bluetooth wake isn't in the Android app yet. Wake the scope with the "
+                        "desktop version (or another app), then open this app on the scope's WiFi.")
+                    return self._send(200, b"{}", "application/json")
+                ok = cam.wake()
+                return self._send(200 if ok else 409, b"{}", "application/json")
+            if u.path == "/probe":
+                q = parse_qs(u.query)
+                ok, msg = families.light_probe(q.get("a", [""])[0], q.get("hex", [""])[0])
+                if msg:
+                    log("[probe] " + msg)
+                return self._send(200 if ok else 409, b"{}", "application/json")
             if u.path == "/diagnose":
                 ok = cam.diagnose()
                 return self._send(200 if ok else 409, b"{}", "application/json")
@@ -1246,7 +1369,10 @@ def make_handler(cam, saver=None, app_mode=False, restart=None, immersive=None):
                     body = json.dumps({"connected": cam.connected, "fps": cam.fps,
                                        "width": cam.size[0], "height": cam.size[1],
                                        "angle": cam.angle, "state": cam.state,
-                                       "diagnosing": cam.diagnosing, "version": VERSION,
+                                       "diagnosing": cam.diagnosing, "waking": cam.waking, "version": VERSION,
+                                       "probing": bool(getattr(families.Jegoat.current, "probe_iter", None) is not None),
+                                       "wake_ssid": families.LAST_WAKE.get("ssid"),
+                                       "wake_password": families.LAST_WAKE.get("password"),
                                        "protocol": cam.protocol}).encode()
                     self._send(200, body, "application/json")
                 elif u.path == "/log":
@@ -1284,17 +1410,20 @@ def make_server(cam, host="127.0.0.1", port=8080, saver=None, app_mode=False, re
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Tmu Ear Violator 4000 Streamer - viewer for HNDEC/NE3/NE7 WiFi ear cameras")
+    ap = argparse.ArgumentParser(description="Tmu Ear Violator 4000 Streamer - viewer for WiFi ear cameras (NE3, NE7, Wifiview, Soulear, EarVision, EarFairy and WiFi microscopes / borescopes)")
     ap.add_argument("--port", type=int, default=8080, help="web port (default 8080)")
     ap.add_argument("--host", default="127.0.0.1",
                     help="web bind address; 0.0.0.0 to allow other devices (default 127.0.0.1)")
     ap.add_argument("--camera-ip", default=None, help="scope address (default: find it)")
-    ap.add_argument("--protocol", choices=["auto", "ne3", "ne7"], default="auto",
+    ap.add_argument("--protocol", choices=["auto", "ne3", "ne7"] + list(families.FAMILIES), default="auto",
                     help="camera protocol (default: auto-detect)")
     ap.add_argument("--camera-port", type=int, default=8800)
     ap.add_argument("--local-port", type=int, default=36000, help="local UDP port")
     ap.add_argument("--no-browser", action="store_true", help="don't open a browser tab")
+    ap.add_argument("--wake", action="store_true",
+                    help="wake a scope that hides its WiFi until a Bluetooth read (needs: pip install bleak)")
     ap.add_argument("-v", "--verbose", action="store_true")
+    ap.add_argument("--version", action="version", version=f"Tmu Ear Violator 4000 Streamer v{VERSION} (built {BUILD_DATE})")
     ap.add_argument("--restarted", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args()
     shown = "localhost" if a.host in ("127.0.0.1", "0.0.0.0") else a.host
@@ -1323,6 +1452,8 @@ def main():
         raise SystemExit(f"No free port between {a.port} and {a.port + 19}; try --port 9000")
 
     cam.start()
+    if a.wake:
+        cam.wake()
     url = f"http://{shown}:{port}"
     print(f"Tmu Ear Violator 4000 Streamer {VERSION}: {url}   (MJPEG: {url}/stream.mjpg)   Ctrl+C to quit")
     if not (a.no_browser or a.restarted):
