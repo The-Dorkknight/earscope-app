@@ -1,6 +1,6 @@
 [tool.briefcase]
 project_name = "Tmu Ear Violator 4000 Streamer"
-bundle = "io.github.the_dorkknight"
+bundle = "io.github.the-dorkknight"
 version = "1.2.3"
 license = "PolyForm-Noncommercial-1.0.0"
 license-files = ["LICENSE.md"]
