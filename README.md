@@ -12,19 +12,25 @@ never touches the internet.
 
 **[Project page](https://The-Dorkknight.github.io/earscope-app/)** ·
 **[Download for Android](../../releases/latest)** ·
+**[📘 Manual and research notes as one PDF](docs/EarViolator4000-manual.pdf)** ·
+🎬 Promo pictures: [tall](docs/EarViolator4000-promo-shorts.pdf), [wide](docs/EarViolator4000-promo-screen.pdf) ·
 by Matthew Armstrong
 
 <p align="center">
   <img src="docs/images/gui-desktop.webp" alt="The viewer in a desktop browser, shown with a test pattern" width="720">
 </p>
+<p align="center">
+  <img src="docs/images/gui-fullscreen.webp" alt="Full screen: the picture fills the display edge to edge" width="720"><br>
+  <sub>Full screen, edge to edge. Screenshots show a simulated camera with a test pattern.</sub>
+</p>
 
 - **No trackers, no ads, no analytics, no accounts.** The app never contacts the internet.
 - **Android app** that asks for network access only.
 - **Desktop version**: one Python file with no dependencies, for Windows, macOS and Linux.
-- Works with **six camera families** (table below) and detects which one your scope is.
+- Works with **twelve camera families** (table below) and detects which one your scope is.
 - Wakes scopes that hide their WiFi until a Bluetooth knock (EarVision / `softish-`), on desktop.
-- Full-resolution picture by default, with optional Square and Circle views.
-- Fullscreen (button, F key or double-click), auto-level from the scope's tilt sensor, mirror, rotate, zoom.
+- **Edge-to-edge full screen** (button, F key or double-click): the picture fills the whole display at any tilt, and the controls fade away.
+- Four views: Full (whole frame), Fill (no borders), Square and Circle. Auto-level from the scope's tilt sensor, mirror, rotate, zoom.
 - Snapshots (PNG) and video recording.
 - Log panel with one-click diagnostics, plus Reconnect and Restart buttons.
 
@@ -47,9 +53,9 @@ changes, or wax you can't shift safely.
 |---|---|---|---|
 | **NE7** | `HNDEC-xxxx` | SL ylz | real scope (the author's) |
 | **NE3** | `HNDEC-xxxx` (older) | SL ylz | simulator only |
-| **Wifiview** ("Xylla", iTiMO, Y38) | `Enjoy-`, `JesHome-`, `iTiMO-`, `jetion_`, `AIR-ES` | AIR-Look, iTiMO | simulator only |
+| **Wifiview** ("Xylla", iTiMO, Y38) | `Enjoy-`, `JesHome-`, `iTiMO-`, `jetion_`, `AIR-ES` | AIR-Look, iTiMO | real iTiMO scope (picture, light, full screen); the others simulator only |
 | **Soulear** (i4season / Beken, sold under dozens of brand names) | `Soulear-`, `SUEAR`, `i4season`, `inskam` | Soulear / Suear | simulator only |
-| **EarVision** ("JEGOAT") | `softish-xxxxxx` (hidden until woken, see below) | EarVision | simulator only |
+| **EarVision** ("JEGOAT") | `softish-xxxxxx` (hidden until woken, see below) | EarVision | real scope: picture works, light does not |
 | **EarFairy** | `Cooleer_xxxxxx` | Cooleer | simulator only |
 | **MaxSee / MAX-VIEW / JoyHonest** microscopes | `Maxsee_xxxx`, `MAXVIEW-xxxx`, `JH-` (camera at `192.168.29.1`) | MAX-VIEW, Max-see | simulator only (others have used it on real ones) |
 | **Depstech-style borescopes**, older firmware | camera at `192.168.10.123`, TCP 7060 | "WiFi endoscope" apps | simulator only |
@@ -61,6 +67,9 @@ changes, or wax you can't shift safely.
 The Soulear row also covers the **MS5** WiFi microscope (`192.168.1.1`). Many
 microscopes and borescopes have no recognisable WiFi name, so they are found by
 their address and port instead; the viewer checks all of them for you.
+
+**The iTiMO scope** is a "full HD" one that cost about 6 dollars. Its WiFi stayed hidden and its light
+off until one Bluetooth read with the nRF Connect phone app. It has worked by itself since then.
 
 "Simulator only" means the code follows other people's published reverse
 engineering of those cameras and passes its tests against a simulated camera,
@@ -80,7 +89,7 @@ from the scope's own Bluetooth broadcast, so there is nothing to type.
 
 If it can't join the WiFi by itself, the log shows the name and password, and
 the **Copy WiFi password** button in the log panel copies it for you.
-On Linux, if the wake itself fails, a phone works too: in the free nRF Connect
+If the wake itself fails (it did on the author's Linux laptop), a phone works: in the free nRF Connect
 app connect to `SOFTISH-xxxxxx` and read the characteristic `0x0099` (service
 `0x9900`); the scope's WiFi then appears.
 The Android app can't do the Bluetooth step yet.
@@ -126,7 +135,10 @@ Snapshots go to *Pictures/EarViolator4000* and recordings to
 | "Awaiting signal" forever | Check you're on the scope's WiFi, then press **Run diagnostics** in the Log panel. No WiFi visible at all? Try **Wake scope (Bluetooth)**. |
 | WiFi keeps dropping (Android) | Choose **Stay connected** when Android says the network has no internet. |
 | Address already in use | Just run it again: a newer copy replaces the old one. **Restart service** does the same from the UI. |
-| Picture is a small box in black | Update to 1.0.0 or later (fixed against the simulator; not yet confirmed on every real scope). If it persists, include the log lines `NE7 frame ends:` and `streaming (NE7):` in your bug report. |
+| Picture is small with black around it | Press **Full screen** (it fills the display), or press **Full** until it says **Fill**. The Full view shows the whole frame, so it shrinks when the scope is tilted; turning **Auto-level** off also stops that. |
+| WiFi is connected but no picture (iTiMO) | Update to 1.3.2. If it still happens, copy the log into an issue: it shows whether the camera is sending. |
+| Full screen opens the log | Fixed in 1.3.0; update. |
+| Picture is a small box in black at every angle | Update to 1.0.0 or later (fixed against the simulator; not yet confirmed on every real scope). If it persists, include the log lines `NE7 frame ends:` and `streaming (NE7):` in your bug report. |
 | Light ring is dim for a second at power-on | Normal for these scopes; the brightness is not controllable from the app. |
 
 Still stuck? [Open an issue](../../issues/new/choose) and paste the log.
@@ -145,7 +157,7 @@ switched on. See [SECURITY.md](SECURITY.md) to report a problem.
 ## More documentation
 
 - [HOW_IT_WORKS.md](HOW_IT_WORKS.md): protocols, architecture, endpoints
-- [CHANGELOG.md](CHANGELOG.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md)
+- [CHANGELOG.md](CHANGELOG.md) · [every build, with code changes](docs/HISTORY.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md)
 - [THIRD_PARTY.md](THIRD_PARTY.md): credits and bundled components
 - [BUILDING.md](BUILDING.md): build the APK, signing, releasing
 - [DESIGN_NOTES.md](DESIGN_NOTES.md): findings, decisions, what is untested
@@ -153,8 +165,9 @@ switched on. See [SECURITY.md](SECURITY.md) to report a problem.
 ## Tests
 
 `python3 tests/test_smoke.py` and `python3 tests/test_families.py` run the viewer against
-simulated scopes (one per family, and every new family is also run through auto-detection); no hardware needed. The real-camera behaviour of
-everything except NE7, the Android app, the Bluetooth wake and the GitHub workflows is untested.
+simulated scopes (one per family, and every new family is also run through auto-detection); no hardware needed. `python3 tests/test_ui.py` checks
+the views and full screen in a real browser (needs Playwright; skipped without it). The real-camera behaviour of
+everything except NE7, iTiMO and EarVision (picture only), the Android app, the Bluetooth wake and the GitHub workflows is untested.
 
 ## Credits
 

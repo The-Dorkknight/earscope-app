@@ -76,12 +76,17 @@ def trim_after_eoi(data):
 # Wifiview family ("Xylla", iTiMO, Y38): UDP, open WiFi
 # ---------------------------------------------------------------------------
 WV_PORTS = (8032, 8031)          # 8032 = Xylla / Y38, 8031 = iTiMO
+WV_INFO_PORT = 50000
 WV_HEADER = 24
 
 
 def wifiview_start_packet():
     """24 bytes: 99 99, command u16 LE (1 = start preview), zero padding."""
     return b"\x99\x99\x01\x00" + bytes(20)
+
+
+def wifiview_stop_packet():
+    return b"\x99\x99\x02\x00" + bytes(20)
 
 
 class WifiviewFilter:
@@ -95,6 +100,9 @@ class WifiviewFilter:
         self.last = 0.0
 
     def update(self, acc):
+        if acc >> 31:                      # some units send the angle itself, in 1/1000 degree
+            self.last = (acc & 0x3FFFFFFF) / 1000.0 % 360.0
+            return self.last
         regs = ((acc >> 20) & 0x3FF, (acc >> 10) & 0x3FF, acc & 0x3FF)
         mags = [1024 - r if r >= 512 else r for r in regs]
         for buf, v in zip(self.s, mags):
@@ -118,44 +126,53 @@ class WifiviewFilter:
 
 
 class WifiviewAssembler:
-    """24-byte header: 66, type, format (1 = MJPEG, 4 = YUYV), flag, total size
-    u32, width u16, height u16, chunk no u16, chunk length u16, packed
-    accelerometer u32, reserved u32; then the payload."""
+    """24-byte header: 66, position (1 first, 3 middle, 2 last), two bytes that
+    one source calls format + flag and the other a frame counter, total size
+    u32, width u16, height u16 (both 0 on iTiMO), chunk no u16, chunk length
+    u16, packed tilt u32, reserved u32; then the payload.
+
+    Chunks may arrive late, twice or not at all: each frame collects its own
+    until it is whole, and a few unfinished ones are kept at a time."""
 
     MAX = 4 * 1024 * 1024
+    KEEP = 4
 
     def __init__(self):
-        self.buf = None
-        self.fmt = self.total = self.have = 0
-        self.last_seq = -1
-        self.acc = 0
-        self.size = (0, 0)
-
-    def reset(self):
-        self.buf, self.have, self.last_seq, self.total = None, 0, -1, 0
+        self.open = {}                     # (bytes 2-3, total size) -> {chunk no: payload}
+        self.packets = self.frames = self.lost = 0
 
     def feed(self, pkt):
-        """-> (format, data, (w, h), accelerometer) when a frame is complete."""
+        """-> (data, (w, h), tilt) when a frame is complete."""
         if len(pkt) < WV_HEADER or pkt[0] != 0x66:
             return None
         total, = struct.unpack_from("<I", pkt, 4)
         w, h, seq, clen, acc = struct.unpack_from("<HHHHI", pkt, 8)
         if clen <= 0 or clen + WV_HEADER > len(pkt) or not 0 < total <= self.MAX:
             return None
-        if self.buf is None or total != self.total or seq <= self.last_seq or seq == 0:
-            self.buf, self.fmt, self.size = bytearray(total), pkt[2], (w, h)
-            self.total, self.have, self.last_seq = total, 0, -1
-        if seq != self.last_seq + 1 or self.have + clen > self.total:
-            self.reset()
+        self.packets += 1
+        body, key = bytes(pkt[WV_HEADER:WV_HEADER + clen]), (bytes(pkt[2:4]), total)
+        got = self.open.get(key)
+        if got is not None and seq in got:
+            if got[seq] == body:
+                return None                # the same packet again
+            del self.open[key]             # same key, new picture: the old one lost a chunk
+            self.lost += 1
+            got = None
+        if got is None:
+            got = self.open[key] = {}
+            while len(self.open) > self.KEEP:
+                del self.open[next(iter(self.open))]
+                self.lost += 1
+        got[seq] = body
+        have = sum(map(len, got.values()))
+        if have < total:
             return None
-        self.buf[self.have:self.have + clen] = pkt[WV_HEADER:WV_HEADER + clen]
-        self.have += clen
-        self.last_seq, self.acc = seq, acc
-        if self.have != self.total:
+        del self.open[key]
+        if have != total or sorted(got) != list(range(len(got))):
+            self.lost += 1
             return None
-        out = (self.fmt, bytes(self.buf), self.size, self.acc)
-        self.reset()
-        return out
+        self.frames += 1
+        return b"".join(got[k] for k in sorted(got)), (w, h), acc
 
 
 # ---------------------------------------------------------------------------
@@ -585,6 +602,10 @@ class Family:
         """For families that fetch pictures themselves instead of listening: same return as feed."""
         return None
 
+    def why_quiet(self):
+        """What to add to the log when the video stops."""
+        return ""
+
     def close(self):
         for s in self.socks:
             try:
@@ -596,34 +617,74 @@ class Family:
 
 class Wifiview(Family):
     name = "wifiview"
+    INFO_FIELDS = ("brand", "model", "hardware", "firmware", "fw_date", "manufacturer", "cam_brightness", "stream_type")
 
     def open(self):
-        self.sock = self.udp()
+        self.sock, self.info = self.cam.wv_socket(), self.udp()      # the port that found it also watches it
+        self.socks.append(self.sock)
         self.asm, self.filt, self.warned = WifiviewAssembler(), WifiviewFilter(), False
-        self.dst = (self.ip, self.port or WV_PORTS[0])
-        for _ in range(11):                      # the camera ignores the first few
+        self.dst = self.cam._wv_peer = (self.ip, self.port or WV_PORTS[0])
+        self._burst()                            # the camera ignores the first few
+        self.info_left, self.next_info, self.said = 3, time.time() + 1.0, False
+
+    def _burst(self):
+        for _ in range(11):
             self.sock.sendto(wifiview_start_packet(), self.dst)
-        self.next_ka = time.time() + 0.8
+        now = time.time()
+        self.next_ka, self.next_burst = now + 0.5, now + 2.0
 
     def tick(self, now):
-        if now >= self.next_ka:
+        if now - self.last_video > 1.5 and now >= self.next_burst:
+            self._burst()                        # gone quiet: ask again now, not after a new search
+        elif now >= self.next_ka:
             self.sock.sendto(wifiview_start_packet(), self.dst)
-            self.next_ka = now + 0.8
+            self.next_ka = now + 0.5             # as often as the vendor app
+        if self.info_left and now >= self.next_info:
+            self.info_left, self.next_info = self.info_left - 1, now + 2.0
+            self.info.sendto(b"\x99\x99\x60\x10" + bytes(20), (self.ip, WV_INFO_PORT))   # "what are you?", read-only
+
+    def close(self):
+        self.cam.wv_release()
+        if self.sock in self.socks:
+            self.socks.remove(self.sock)         # the camera thread keeps it for the next search
+        super().close()
+
+    def why_quiet(self):
+        a = self.asm
+        return f"{a.packets} packets, {a.frames} pictures, {a.lost} incomplete so far"
 
     def feed(self, sock, data, src):
         if src[0] != self.ip:
             return None
+        if sock is self.info:
+            self._device_info(data)
+            return None
         out = self.asm.feed(data)
         if not out:
             return None
-        fmt, frame, (w, h), acc = out
-        if fmt != 1:
+        frame, (w, h), acc = out
+        if frame[:2] != b"\xff\xd8":
             if not self.warned:
-                log_to(self.cam, f"[cam] wifiview: frame format {fmt} (not MJPEG) is not supported")
+                log_to(self.cam, f"[cam] wifiview: the pictures are not JPEG (they start {frame[:4].hex(' ')}), not supported")
                 self.warned = True
             return None
         self.last_video = time.time()
-        return frame, w, h, ui_angle(self.filt.update(acc)), ""
+        if not (w and h):                        # iTiMO leaves the size out of its header
+            w, h = jpeg_dims(frame)
+        return trim_after_eoi(frame), w, h, ui_angle(self.filt.update(acc)), ""
+
+    def _device_info(self, data):
+        """Log what the camera says it is. Its reply also holds WiFi details, so only named fields are shown."""
+        i, e = data.find(b"{"), data.rfind(b"}")
+        if data[:4] != b"\x99\x99\x60\x10" or i < 0:
+            return
+        try:
+            j = json.loads(data[i:e + 1].decode("utf-8", "replace"))
+        except ValueError:
+            return
+        if isinstance(j, dict) and not self.said:
+            self.info_left, self.said = 0, True
+            log_to(self.cam, "[cam] camera says: " + ", ".join(f"{k}={j[k]}" for k in self.INFO_FIELDS if k in j))
 
 
 class I4season(Family):
@@ -919,10 +980,12 @@ def run_family(cam, name, ip, port=None, extra=None):
             now = time.time()
             quiet = now - fam.last_video
             if quiet > fam.stall:
-                cam.log(f"[cam] no {name} video for {int(fam.stall)} s - searching again")
+                why = fam.why_quiet()
+                cam.log(f"[cam] no {name} video for {int(fam.stall)} s - searching again" + (f" ({why})" if why else ""))
                 return
             if quiet > 3 and cam.connected:
-                cam.log(f"[cam] {name} stream stopped - retrying")
+                why = fam.why_quiet()
+                cam.log(f"[cam] {name} stream stopped - retrying" + (f" ({why})" if why else ""))
                 cam.connected, cam.state = False, "waiting"
             fam.tick(now)
             out = fam.poll(now)

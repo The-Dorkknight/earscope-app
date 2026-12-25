@@ -609,6 +609,8 @@ class Detector:
                 pass
 
     def identify(self, sock, data, src, want):
+        if src[0] == "127.0.0.1":
+            return None                    # our own hello, heard when testing on one computer
         if sock is self.jsock and src[1] == JH_CMD_PORT and data[:5] == b"JHCMD" and data[5:7] == b"\x20\x00":
             return "jhcmd", src[0], JH_VIDEO_PORT, None
         return None

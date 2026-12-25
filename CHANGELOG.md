@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.3.2 – quicker reconnect for iTiMO / Wifiview scopes
+- Reported from the real iTiMO scope: after connecting a second time the app showed nothing for about 2 minutes, although the WiFi was connected.
+- **Likely cause, not proven on the scope:** the app said hello to the camera from one network port and watched from another. A camera that serves one viewer at a time keeps sending to the first. A simulator that behaves this way shows the same thing in 1.3.1: the scope is found again and again, with no picture.
+- **Fix:** hello and video use one port, the same one every time the app runs, and the app tells the camera when it leaves. With the simulator the picture is back in under 2 seconds after the scope is switched off and on, or the app is closed, crashes, or is restarted.
+- The log now shows this computer's network addresses while it is searching, and the packet counts whenever it gives up on a stream.
+- Not tried on the real scope yet.
+
+## 1.3.1 – iTiMO scope, first real test
+- **The Wifiview family now has a real camera behind it:** the author's second scope was found as `wifiview` at `192.168.10.123:8031`, the address and port published for iTiMO. Picture, light and the new full screen work on it.
+- Its log also showed the video stopping after about a second, twice. The exact cause is not proven. Changes made for it:
+  - Packets that arrive out of order or twice no longer spoil a picture. Before, one was enough to lose it.
+  - The keep-alive goes out every 0.5 s, as the vendor app does, not 0.8 s. If the video goes quiet, the start command is repeated after 1.5 s, not after a 10 s search.
+  - The log line for a stopped stream now counts packets, pictures and incomplete pictures.
+- Fixed: the size showed as `0x0`. This camera leaves it out, so it is read from the picture.
+- The log now says what the camera calls itself (model, firmware, brightness setting). The camera's reply can also hold WiFi details; those are never shown.
+- Tilt readings sent as a plain angle are understood.
+- Tests: an iTiMO simulator with out-of-order and doubled packets. 1.3.0 gets no picture from it; 1.3.1 does. The changes in this version have not been tried on the real scope yet.
+
+## 1.3.0 – edge-to-edge full screen
+- **Full screen now fills the whole display.** The new **Fill** view makes the picture cover every corner at any tilt, with no black borders. The edges of the frame are cropped to do it.
+- The full-screen bar has two new buttons: **View** (Fill, Full, Square, Circle) and **Auto-level**. The window and full screen each remember their own view. Fill also works in the window.
+- **Fixed: full screen opened the log over the picture and started a Bluetooth wake.** Two functions in the page had the same name (`wake`), so entering full screen, or moving the mouse in it, ran the wrong one. Present since the Bluetooth wake was added; a test now fails if a name is ever used twice.
+- In Fill, snapshots and recordings save what you see. Use Full to save every pixel of the frame.
+- Docs: EarVision marked as tested on a real scope (picture yes, light no). Second real scope noted.
+- New: PDF manual, promo picture PDFs, `docs/HISTORY.md`, browser tests (`tests/test_ui.py`).
+- Tested in Chromium against the simulated NE7 scope at desktop, phone and phone-on-its-side sizes. Later confirmed on a real scope. Not tried in the Android app.
+
 ## 1.2.3 – light probe, direct Bluetooth read (Linux)
 - **EarVision scopes: "Probe light" (experimental).** Nobody has published the light command for these scopes. The log panel's **Probe light** button sends likely two-byte commands to the control port (UDP 61500), one every ~1.2 s, numbered in the log; press **Light changed!** when the LED reacts and the log lists the last commands. A **Send** box sends any hex bytes (e.g. `30 01 01`). It is guesswork on unknown firmware and can in principle do anything the firmware accepts; it never sends anything longer than two command bytes plus one argument byte.
 - The scope's full telemetry JSON is logged once and any changed field afterwards (a light field may show up there).

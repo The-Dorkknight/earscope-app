@@ -50,13 +50,29 @@ def unit():
         out = a.feed(struct.pack("<BBBBIHHHHII", 0x66, 1, 1, 0, len(JPEG), 1280, 720, k, len(c), 0, 0) + c)
         if out:
             frames.append(out)
-    check("wifiview: whole frame reassembled", len(frames) == 1 and frames[0][1] == JPEG and frames[0][2] == (1280, 720))
+    check("wifiview: whole frame reassembled", len(frames) == 1 and frames[0][0] == JPEG and frames[0][1] == (1280, 720))
     a, got = F.WifiviewAssembler(), []
     for k, c in enumerate(FC.chunks(JPEG)):
         if k == 3:
             continue                                          # lost packet
         got.append(a.feed(struct.pack("<BBBBIHHHHII", 0x66, 1, 1, 0, len(JPEG), 1280, 720, k, len(c), 0, 0) + c))
     check("wifiview: frame with a lost chunk is dropped", not any(got))
+    def wv(k, c, n):
+        return struct.pack("<BBBBIHHHHII", 0x66, 1, n, 0, len(JPEG), 0, 0, k, len(c), 0, 0) + c
+    ch = list(enumerate(FC.chunks(JPEG)))
+    a = F.WifiviewAssembler()
+    got = [o for k, c in reversed(ch) for o in (a.feed(wv(k, c, 7)), a.feed(wv(k, c, 7))) if o]
+    check("wifiview: backwards and doubled packets still make the picture", len(got) == 1 and got[0][0] == JPEG)
+    a = F.WifiviewAssembler()
+    got = [o for n in range(1, 40) for k, c in ch if not (n % 2 and k == 3) for o in [a.feed(wv(k, c, n))] if o]
+    check("wifiview: every second picture damaged, the others all arrive", len(got) == 19 and len(a.open) <= a.KEEP)
+    a = F.WifiviewAssembler()
+    other = JPEG[:200] + bytes(b ^ 1 for b in JPEG[200:])
+    for k, c in ch[:-1]:
+        a.feed(wv(k, c, 1))
+    got = [o for k, c in enumerate(FC.chunks(other)) for o in [a.feed(wv(k, c, 1))] if o]
+    check("wifiview: two pictures are never mixed", len(got) == 1 and got[0][0] == other)
+    check("wifiview: tilt sent as a plain angle", F.WifiviewFilter().update((1 << 31) | 123456) == 123.456)
     f = F.WifiviewFilter()
     check("wifiview: filter holds angle while still", all(f.update((512 << 20) | (100 << 10) | 300) == 0.0 for _ in range(30)))
 
@@ -324,6 +340,7 @@ def get(port, path):
 
 # (protocol name, simulator, simulator arguments, camera address, extra environment)
 NEW_CASES = [
+    ("wifiview", "itimo", (), "127.0.0.1", {}),
     ("jhcmd", "jhcmd", (), "127.0.0.2", {"EARSCOPE_REUSE_ADDR": "1"}),
     ("borescope", "borescope", (), "127.0.0.1", {}),
     ("depstech", "depstech", (), "127.0.0.1", {}),
@@ -370,6 +387,12 @@ def e2e(fam, port, sim_name=None, sim_args=(), cam_ip="127.0.0.1", env=None, pro
                 pass
         else:
             check(f"{label}: snapshot is byte-identical to what the simulator sent", jpg == JPEG)
+        if sim_name == "itimo":
+            time.sleep(1.5)
+            logf.seek(0)
+            t = logf.read().decode("utf-8", "replace")
+            check(f"{label}: picture size read from the JPEG", (st.get("width"), st.get("height")) == (1280, 720))
+            check(f"{label}: says what camera it is, without its WiFi password", "FAKE-iTiMO" in t and "secret" not in t)
         check(f"{label}: tilt angle is a number", isinstance(st.get("angle"), (int, float)) and math.isfinite(st["angle"]))
     finally:
         viewer.terminate()
@@ -420,6 +443,52 @@ def probe_e2e(port):
         viewer.terminate(); sim.terminate(); viewer.wait(); sim.wait()
 
 
+def one_viewer_e2e(port):
+    """A camera that serves one viewer at a time, and holds on to it: scope off and on, viewer closed,
+    crashed, restarted. Each must give a picture again within a few seconds."""
+    args = [sys.executable, "-u", os.path.join(ROOT, "src", "earscope", "ne3web.py"), "--no-browser", "--port", str(port),
+            "--camera-ip", "127.0.0.1"]
+    quiet = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+
+    def start(what):
+        return subprocess.Popen(what, **quiet)
+
+    def picture(label, limit=8):
+        t = time.time()
+        while time.time() - t < limit:
+            try:
+                if json.loads(get(port, "/status"))["connected"]:
+                    return check(f"one-viewer camera: {label} ({time.time() - t:.1f} s)", True)
+            except OSError:
+                pass
+            time.sleep(0.2)
+        check(f"one-viewer camera: {label}", False)
+    cam = [sys.executable, os.path.join(ROOT, "tests", "fake_cams.py"), "itimo-hold"]
+    sim, viewer = start(cam), start(args)
+    try:
+        picture("first start")
+        sim.terminate()
+        sim.wait()
+        time.sleep(12)
+        sim = start(cam)
+        picture("scope switched off and on")
+        viewer.terminate()
+        viewer.wait()
+        viewer = start(args)
+        picture("viewer closed and reopened")
+        time.sleep(1)
+        viewer.kill()
+        viewer.wait()
+        viewer = start(args)
+        picture("viewer crashed and reopened")
+        rq = urllib.request.Request(f"http://127.0.0.1:{port}/restart", method="POST", headers={"X-EarScope": "1"})
+        urllib.request.urlopen(rq, timeout=5)
+        time.sleep(2)
+        picture("Restart service")
+    finally:
+        viewer.terminate(); sim.terminate(); viewer.wait(); sim.wait()
+
+
 def main():
     only_unit = len(sys.argv) > 1 and sys.argv[1] == "unit"
     unit()
@@ -433,6 +502,7 @@ def main():
                 port += 1
                 e2e(fam, port, sim, args, ip, env, "auto" if proto == "auto" else fam)
         probe_e2e(8290)
+        one_viewer_e2e(8295)
     bad = [n for n, ok in results if not ok]
     print("RESULT:", "PASS" if not bad else "FAIL: " + ", ".join(bad))
     sys.exit(1 if bad else 0)

@@ -27,4 +27,8 @@ jobs:
           else
             gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Tmu Ear Violator 4000 Streamer $VERSION" \
               --generate-notes
+            for f in manual promo-shorts promo-screen; do
+              cp "docs/EarViolator4000-$f.pdf" "EarViolator4000-$VERSION-$f.pdf"
+            done
+            gh release upload "v$VERSION" EarViolator4000-"$VERSION"-*.pdf --clobber
           fi

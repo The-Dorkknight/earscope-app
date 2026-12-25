@@ -48,7 +48,7 @@ Written from other people's published reverse engineering (credits in
 
 | Family | Addresses | Handshake | Frames |
 |---|---|---|---|
-| Wifiview | `192.168.0.10:8032` (iTiMO `192.168.10.123:8031`) | send `99 99 01 00` + 20 zero bytes (11 times, then every 0.8 s) | 24-byte header (`66`, format, total size, width, height, chunk no, chunk length, packed 3x10-bit accelerometer) then JPEG data |
+| Wifiview | `192.168.0.10:8032` (iTiMO `192.168.10.123:8031`) | send `99 99 01 00` + 20 zero bytes (11 times, then every 0.5 s; `99 99 02 00` to stop; always from one port, 36031 if free) | 24-byte header (`66`, position, 2 bytes of format or frame counter, total size, width and height (0 on iTiMO), chunk no, chunk length, packed 3x10-bit accelerometer) then JPEG data |
 | Soulear | `192.168.1.1`, UDP 10005 and 10006 | requests start `EE FF EE FF`, sequence, command; ask for device info (command 1), then "open video" (command 4) naming a local UDP port; repeat it as a keepalive | the camera pushes 16-byte-header chunks to that port; accelerometer sample in the header gives the roll angle |
 | EarVision (JEGOAT) | `192.168.1.1`, UDP 61501 (video) and 61500 (telemetry) | send `20 01` (every second); `10 01` every 5 s returns JSON with battery and firmware | 24-byte header (frame id, chunk no, chunk count, tilt as a 32-bit float) then JPEG data |
 | EarFairy | `192.168.1.1`, RTSP on TCP 7070 `/webcam`, control on UDP 7099 | RTSP `OPTIONS`, `DESCRIBE`, `SETUP` (UDP), `PLAY`; heartbeat `01 01` each second on 7099 | RTP payload type 26 (JPEG, RFC 2435); the JPEG headers are rebuilt from the Q value or the in-band tables; tilt and battery come back on 7099 |
@@ -109,7 +109,11 @@ pages from triggering them. The server listens on `127.0.0.1` unless you pass
 
 ## UI
 
-One canvas at the frame's native resolution, scaled with CSS `object-fit`.
+One canvas, scaled with CSS `object-fit`. In Full, Square and Circle it has the frame's native
+resolution. In Fill it takes the shape of the screen area (at most 1920 px on the long side, so old
+laptops keep up) and the frame is scaled until it covers every corner:
+`s = max((W·cos a + H·sin a)/w, (W·sin a + H·cos a)/h)` for a W×H screen, a w×h frame and tilt a.
+Full screen has its own saved view and starts in Fill.
 Overlays are HTML, not canvas. The brushed-aluminium panel uses an embedded
 WebP grain texture. Fullscreen uses the native API where available and a CSS
 fallback elsewhere.

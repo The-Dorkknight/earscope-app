@@ -7,7 +7,7 @@ camera does and streams tests/testpattern.jpg. They are written from the same
 descriptions as the viewer code, so they prove the code is self-consistent, NOT
 that it matches real hardware.
 
-    python3 tests/fake_cams.py wifiview|i4season|jegoat|earfairy
+    python3 tests/fake_cams.py wifiview|itimo|i4season|jegoat|earfairy
     python3 tests/fake_cams.py jhcmd|borescope|depstech|appotech|mjpeg|snapshot|novatek
 """
 import json
@@ -48,20 +48,44 @@ def chunks(data, n=1400):
 
 
 # --- Wifiview ("Xylla" 8032, iTiMO 8031) ------------------------------------
-def wifiview(port=8032):
+def wifiview(port=8032, itimo=False, hold=0):
+    """itimo: like the real iTiMO - no picture size in the header, a frame counter in byte 2,
+    and here also packets out of order and sent twice.
+    hold: serves one viewer (address + port) at a time, and lets go only after `hold` seconds
+    of silence from it or a stop command. Prints STREAM when it starts serving a viewer."""
     s = udp(port)
-    peer, n, last = None, 0, 0.0
+    ctl = udp(50000) if itimo else None
+    peer, n, last, heard = None, 0, 0.0, 0.0
     while True:
-        if select.select([s], [], [], 0.01)[0]:
+        while select.select([s], [], [], 0.01)[0]:
             d, a = s.recvfrom(2048)
+            if d[:4] == b"\x99\x99\x02\x00" and a == peer:
+                peer = None
             if d[:4] == b"\x99\x99\x01\x00":
-                peer = a
+                if not hold or peer is None or time.time() - heard > hold:
+                    if a != peer:
+                        print("STREAM to", a[1], flush=True)
+                    peer = a
+                if a == peer:
+                    heard = time.time()
+            if peer and time.time() - last > 0.05:
+                break
+        if ctl and select.select([ctl], [], [], 0)[0]:
+            d, a = ctl.recvfrom(2048)
+            if d[:4] == b"\x99\x99\x60\x10":
+                j = b'{"model":"FAKE-iTiMO","cam_brightness":50,"wifi_pwd":"secret"}'
+                ctl.sendto(d[:12] + struct.pack("<IQ", len(j), 0) + j, a)
         if peer and time.time() - last > 0.05:
             last, n = time.time(), n + 1
             acc = ((512 + n % 50) << 20) | (100 << 10) | 300       # packed 3 x 10 bits
-            for k, c in enumerate(chunks(JPEG)):
-                hdr = struct.pack("<BBBBIHHHHII", 0x66, 1, 1, 0, len(JPEG), W, H, k, len(c), acc, 0)
-                s.sendto(hdr + c, peer)
+            w, h, count = (0, 0, n % 256) if itimo else (W, H, 1)
+            pk = [struct.pack("<BBBBIHHHHII", 0x66, 1, count, 0, len(JPEG), w, h, k, len(c), acc, 0) + c
+                  for k, c in enumerate(chunks(JPEG))]
+            if itimo:
+                pk[4], pk[5] = pk[5], pk[4]
+                pk.insert(9, pk[8])
+            for x in pk:
+                s.sendto(x, peer)
 
 
 # --- i4season ("Soulear") ----------------------------------------------------
@@ -403,7 +427,7 @@ def novatek(api_port=18080, stream_port=8192):
     mjpeg_server(stream_port, lambda p: p == "/", ready=lambda: state["mode"] == "1")
 
 
-SIMS = {"wifiview": wifiview, "i4season": i4season, "jegoat": jegoat, "earfairy": earfairy,
+SIMS = {"wifiview": wifiview, "itimo": lambda: wifiview(8031, True), "itimo-hold": lambda: wifiview(8031, True, 60), "i4season": i4season, "jegoat": jegoat, "earfairy": earfairy,
         "jhcmd": jhcmd, "borescope": borescope, "depstech": depstech, "appotech": lambda: earfairy(False),
         "mjpeg": mjpeg, "snapshot": snapshot, "novatek": novatek}
 

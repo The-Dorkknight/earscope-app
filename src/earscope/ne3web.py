@@ -21,10 +21,11 @@ Endpoints:
   /snapshot.jpg latest frame
   /status       JSON status
 """
-VERSION = "1.2.3"
-BUILD_DATE = "2026-10-15 15:05"
+VERSION = "1.3.2"
+BUILD_DATE = "2026-12-24 22:05"
 
 import argparse
+import atexit
 import shlex
 import signal
 import collections
@@ -183,15 +184,30 @@ def jpeg_size(b):
     return 0, 0
 
 
+def my_address(ip):
+    """The address this computer would use to reach ip, or None without a route."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect((ip, 9))
+        return s.getsockname()[0]
+    except OSError:
+        return None
+    finally:
+        s.close()
+
+
 class Camera(threading.Thread):
     NE3_DEFAULT_IP = "192.168.169.1"
     NE7_VIDEO, NE7_SENSOR = 44506, 52219
+    WV_PORT = 36031
     NE7_DISCOVERY = (58090, 46526)
 
     def __init__(self, ip=None, port=8800, local_port=36000, verbose=False,
                  socket_hook=None, protocol="auto"):
         super().__init__(daemon=True)
         self.forced_ip = ip                  # None = find it automatically
+        self._wv = self._wv_peer = None      # see wv_socket()
+        atexit.register(self.wv_release)
         self.protocol_choice = protocol      # "auto", "ne3", "ne7" or a families.py name
         self.protocol = None                 # what we actually found
         self.addr = (ip or self.NE3_DEFAULT_IP, port)
@@ -360,8 +376,31 @@ class Camera(threading.Thread):
         self.bsock.bind(("0.0.0.0", 0))
         self.bsock.settimeout(0.05)
 
+    def wv_socket(self):
+        """The one socket all Wifiview / iTiMO traffic uses, from the first hello to the last picture.
+        These cameras may serve one viewer (address + port) at a time, so changing port would lock us out."""
+        if self._wv is None:
+            # Always the same port if it is free: reopened after a crash, we are still the same viewer.
+            self._wv = self.new_udp(self.WV_PORT, quiet=True) or self.new_udp()
+            try:
+                self._wv.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
+            except OSError:
+                pass
+        return self._wv
+
+    def wv_release(self):
+        """Tell the Wifiview camera we are leaving, so that it lets go of us."""
+        if self._wv is not None and self._wv_peer:
+            try:
+                for _ in range(3):
+                    self._wv.sendto(families.wifiview_stop_packet(), self._wv_peer)
+            except OSError:
+                pass
+
     def _close_sockets(self):
-        for sk in (self.sock, self.bsock):
+        self.wv_release()
+        wv, self._wv = self._wv, None
+        for sk in (self.sock, self.bsock, wv):
             try:
                 if sk is not None:
                     sk.close()
@@ -462,7 +501,7 @@ class Camera(threading.Thread):
                             self._bsend(b"\x66\x39\x01\x01", (t, port))
                 if want == "auto" or want in families.FAMILIES:
                     for payload, dst in families.probe_packets(cands, None if want == "auto" else want):
-                        self._bsend(payload, dst)
+                        self._bsend(payload, dst, self.wv_socket() if dst[1] in families.WV_PORTS else None)
                 if want == "auto" or want in families.FAMILIES:
                     det.send(cands, want)
                 if self.socket_hook:
@@ -477,8 +516,10 @@ class Camera(threading.Thread):
             if now - last_log > 15 and now - t0 > 5:
                 log("[cam] still looking - is the scope on and are you on its WiFi? "
                     "(Log -> Run diagnostics)")
+                log("[cam] this computer's network addresses: " + (", ".join(sorted(
+                    {my_address(ip) for ip in self._candidates()} - {None})) or "none"))
                 last_log = now
-            ready, _, _ = select.select([self.sock, self.bsock] + det.sockets(), [], [], 0.2)
+            ready, _, _ = select.select([self.sock, self.bsock] + ([self._wv] if self._wv else []) + det.sockets(), [], [], 0.2)
             for sk in ready:
                 try:
                     data, src = sk.recvfrom(4096)
@@ -487,7 +528,7 @@ class Camera(threading.Thread):
                 if sk is self.sock and data[:1] == b"\x93" and want in ("auto", "ne3"):
                     log(f"[cam] found NE3 scope at {src[0]}")
                     return "ne3", src[0]
-                if sk is self.bsock:
+                if sk in (self.bsock, self._wv):
                     fam = families.identify(data, src)
                     if fam and want in ("auto", fam[0]):
                         log(f"[cam] found {fam[0]} scope at {fam[1]}:{fam[2]}")
@@ -509,9 +550,9 @@ class Camera(threading.Thread):
                     log(f"[cam] found NE7 scope at {src[0]}: {info}")
                     return "ne7", src[0]
 
-    def _bsend(self, data, addr):
+    def _bsend(self, data, addr, sock=None):
         try:
-            self.bsock.sendto(data, addr)
+            (sock or self.bsock).sendto(data, addr)
         except OSError as e:
             if self.verbose:
                 log(f"[cam] send to {addr[0]}:{addr[1]} failed: {e.strerror or e}")
@@ -925,6 +966,7 @@ canvas{display:block;width:100%;height:100%;min-width:0;min-height:0;object-fit:
 #fsbar{display:none}
 body.fs header,body.fs footer{display:none}
 body.fs main{padding:0}
+.bezel.edge{padding:0}
 body.fs .bezel{position:fixed;inset:0;z-index:20;border-radius:0;padding:0;box-shadow:none}
 body.fs #fsbar{display:flex;gap:8px;position:absolute;left:50%;bottom:calc(18px + env(safe-area-inset-bottom));
   transform:translateX(-50%);padding:8px;border-radius:10px;background-image:var(--alu);background-size:var(--alu-size);background-blend-mode:var(--alu-blend);background-color:#9ea3a7;
@@ -960,6 +1002,7 @@ body.fs.idle{cursor:none}
   button{padding:9px 9px;font-size:10.5px;letter-spacing:.08em}
   input[type=range]{width:110px}
   #hudB{display:none}
+  body.fs #fsbar{flex-wrap:wrap;justify-content:center;width:max-content;max-width:calc(100vw - 16px)}
 }
 /* phone on its side: picture on the left, controls in a column on the right */
 @media (max-height:520px) and (orientation:landscape){
@@ -1013,11 +1056,13 @@ body.fs.idle{cursor:none}
     <div id="msg">
       <img src="data:image/webp;base64,__LOGO__" alt="">
       <div class="big">AWAITING SIGNAL</div>
-      <small>Switch the scope on and join its WiFi (HNDEC-xxxx, Cooleer_, Soulear-, Maxsee_, MAX-VIEW ...). No WiFi to be seen? Some scopes (EarVision, softish-xxxx) hide it until woken over Bluetooth.</small>
+      <small>Switch the scope on and join its WiFi (HNDEC-xxxx, iTiMO-xxxx, Cooleer_, Soulear-, Maxsee_, MAX-VIEW ...). No WiFi to be seen? Some scopes (EarVision, softish-xxxx) hide it until woken over Bluetooth: press the button below, or read characteristic 0x0099 with the nRF Connect phone app.</small>
       <button id="bDiag0">Run diagnostics</button>
       <button id="bWake0" title="For scopes that hide their WiFi until woken over Bluetooth (EarVision / softish-)">Wake scope (Bluetooth)</button>
     </div>
     <div id="fsbar">
+      <button id="fsView" title="Fill = edge to edge, Full = the whole frame, Square, Circle">View: Fill</button>
+      <button id="fsAuto" class="tg on" title="Keep the picture level using the scope's tilt sensor">Auto-level</button>
       <button id="fsSnap">Snapshot</button>
       <button id="fsRec">Record</button>
       <button id="fsExit" title="Exit fullscreen (Esc)">✕ Exit</button>
@@ -1031,7 +1076,7 @@ body.fs.idle{cursor:none}
     <button id="bAuto" class="tg on" title="Keep the picture level using the scope's tilt sensor">Auto-level</button>
     <button id="bRot" title="Rotate 90°">⟳ 90°</button>
     <button id="bMir" class="tg" title="Mirror">Mirror</button>
-    <button id="bView" class="tg amb" title="Full keeps every pixel. Square and Circle crop the sides.">Full</button>
+    <button id="bView" class="tg amb" title="Full shows the whole frame. Fill uses all the space and crops the edges. Square and Circle crop the sides.">Full</button>
   </div></div>
   <div class="mod"><span class="eng">Magnify</span><div class="row">
     <input id="zoom" type="range" min="1" max="4" step="0.05" value="1" aria-label="Zoom">
@@ -1061,19 +1106,29 @@ body.fs.idle{cursor:none}
 
 <script>
 const c=document.getElementById('c'),x=c.getContext('2d'),msg=document.getElementById('msg');
-const VIEWS=['full','square','circle'],VNAME={full:'Full',square:'Square',circle:'Circle'};
-let savedView='full';try{savedView=localStorage.getItem('view')||'full'}catch(e){}
-const S={auto:true,rot:0,mir:false,view:VIEWS.includes(savedView)?savedView:'full',zoom:1,angle:0,smooth:null,seq:0,img:null,live:false,proto:''};
+const VIEWS=['full','fill','square','circle'],VNAME={full:'Full',fill:'Fill',square:'Square',circle:'Circle'};
+// The window and full screen each remember their own view. Full screen starts in Fill: edge to edge, no black.
+function saved(k,d){try{const v=localStorage.getItem(k);return VIEWS.includes(v)?v:d}catch(e){return d}}
+const S={auto:true,rot:0,mir:false,view:saved('view','full'),fsView:saved('fsview','fill'),zoom:1,angle:0,smooth:null,seq:0,img:null,live:false,proto:''};
 const $=id=>document.getElementById(id);
 (function(){let ok=false;try{ok=localStorage.getItem('ack1')==='1'}catch(e){}
   if(!ok){$('disc').classList.add('on');
     $('discOk').onclick=()=>{$('disc').classList.remove('on');try{localStorage.setItem('ack1','1')}catch(e){}};}})();
 function tog(id,k){$(id).onclick=()=>{S[k]=!S[k];$(id).classList.toggle('on',S[k]);}}
-tog('bAuto','auto');tog('bMir','mir');
-function hudB(){$('hudB').textContent=`ZOOM ${S.zoom.toFixed(1)}× · ${VNAME[S.view].toUpperCase()}`}
-function showView(){$('bView').textContent=VNAME[S.view];$('bView').classList.toggle('on',S.view!=='full');hudB()}
-$('bView').onclick=()=>{S.view=VIEWS[(VIEWS.indexOf(S.view)+1)%VIEWS.length];showView();
-  try{localStorage.setItem('view',S.view)}catch(e){}};
+tog('bMir','mir');
+function hudB(){$('hudB').textContent=`ZOOM ${S.zoom.toFixed(1)}× · ${VNAME[curView()].toUpperCase()}`}
+function curView(){return document.body.classList.contains('fs')?S.fsView:S.view}
+function showView(){
+  $('bView').textContent=VNAME[S.view];$('bView').classList.toggle('on',S.view!=='full');
+  $('fsView').textContent='View: '+VNAME[S.fsView];
+  $('stage').classList.toggle('edge',curView()==='fill');hudB()}
+function nextView(){
+  const fs=document.body.classList.contains('fs'),k=fs?'fsView':'view';
+  S[k]=VIEWS[(VIEWS.indexOf(S[k])+1)%VIEWS.length];showView();
+  try{localStorage.setItem(k.toLowerCase(),S[k])}catch(e){}}
+$('bView').onclick=nextView;$('fsView').onclick=nextView;
+function showAuto(){for(const id of ['bAuto','fsAuto'])$(id).classList.toggle('on',S.auto)}
+$('bAuto').onclick=$('fsAuto').onclick=()=>{S.auto=!S.auto;showAuto()};
 showView();
 $('bRot').onclick=()=>S.rot=(S.rot+90)%360;
 function setZoom(z){S.zoom=Math.min(4,Math.max(1,z));$('zoom').value=S.zoom;$('zv').textContent=S.zoom.toFixed(1)+'×';hudB()}
@@ -1103,10 +1158,16 @@ function smoothAngle(target){
 }
 // Canvas = camera's native resolution, so snapshots/recordings keep every pixel.
 // Full: whole frame. Square/Circle: centre crop (short side x short side).
+// Fill: the canvas takes the shape of the screen area instead, so there are no borders.
 function sizeCanvas(iw,ih){
   if(rec)return;                      // never resize mid-recording
   let W=iw,H=ih;
-  if(S.view!=='full'){W=H=Math.min(iw,ih)}
+  const v=curView();
+  if(v==='fill'){
+    const cw=c.clientWidth||iw,ch=c.clientHeight||ih,d=window.devicePixelRatio||1;
+    const k=Math.min(d,1920/Math.max(cw,ch));   // at most 1920 px on the long side: old laptops keep up
+    W=Math.max(2,Math.round(cw*k/2)*2);H=Math.max(2,Math.round(ch*k/2)*2)}
+  else if(v!=='full'){W=H=Math.min(iw,ih)}
   else if(!S.auto&&S.rot%180)[W,H]=[ih,iw];   // turned 90 degrees: swap to keep all pixels
   if(c.width!==W||c.height!==H){c.width=W;c.height=H}
 }
@@ -1119,17 +1180,20 @@ function draw(){
   if(!im)return;
   const lvl=S.auto?smoothAngle(S.angle+90):0;
   const a=(lvl+S.rot)*Math.PI/180,iw=im.width,ih=im.height;
+  const view=curView(),cs=Math.abs(Math.cos(a)),sn=Math.abs(Math.sin(a));
   let s;
-  if(S.view==='full'){
+  if(view==='fill'){
+    // Just big enough that the turned frame covers every corner: edges are cropped, nothing is black
+    s=Math.max((W*cs+H*sn)/iw,(W*sn+H*cs)/ih);
+  }else if(view==='full'){
     // Fit the rotated frame's bounding box: nothing is ever cut off
-    const cs=Math.abs(Math.cos(a)),sn=Math.abs(Math.sin(a));
     s=Math.min(W/(iw*cs+ih*sn),H/(iw*sn+ih*cs));
   }else{
     s=Math.min(W,H)/Math.min(iw,ih);  // fill the square
   }
   s*=S.zoom;
   x.save();
-  if(S.view==='circle'){x.beginPath();x.arc(W/2,H/2,Math.min(W,H)/2,0,Math.PI*2);x.clip();}
+  if(view==='circle'){x.beginPath();x.arc(W/2,H/2,Math.min(W,H)/2,0,Math.PI*2);x.clip();}
   x.translate(W/2,H/2);
   x.rotate(a);
   if(S.mir)x.scale(-1,1);
@@ -1166,17 +1230,17 @@ $('bRec').onclick=toggleRec;$('fsRec').onclick=toggleRec;
 // ---- fullscreen: native where the browser allows it, CSS otherwise (e.g. in the Android app)
 let nativeFs=false,idleT=null;
 function isFs(){return document.body.classList.contains('fs')}
-function wake(){document.body.classList.remove('idle');clearTimeout(idleT);
+function showBar(){document.body.classList.remove('idle');clearTimeout(idleT);
   if(isFs())idleT=setTimeout(()=>document.body.classList.add('idle'),2500)}
 async function enterFs(){
-  document.body.classList.add('fs');wake();
+  document.body.classList.add('fs');showView();showBar();
   if(APP){post('/immersive?on=1').catch(()=>{});return}
   const el=document.documentElement;
   try{if(el.requestFullscreen){await el.requestFullscreen({navigationUI:'hide'});nativeFs=true}
       else if(el.webkitRequestFullscreen){el.webkitRequestFullscreen();nativeFs=true}}catch(e){nativeFs=false}
 }
 function exitFs(){
-  document.body.classList.remove('fs','idle');clearTimeout(idleT);
+  document.body.classList.remove('fs','idle');clearTimeout(idleT);showView();
   if(APP){post('/immersive?on=0').catch(()=>{});return}
   if(document.fullscreenElement&&document.exitFullscreen)document.exitFullscreen().catch(()=>{});
   else if(document.webkitFullscreenElement&&document.webkitExitFullscreen)document.webkitExitFullscreen();
@@ -1192,7 +1256,7 @@ document.addEventListener('keydown',e=>{
   if(e.key==='f'||e.key==='F'){e.preventDefault();toggleFs()}
   else if(e.key==='Escape'&&isFs())exitFs();
 });
-for(const ev of ['pointermove','pointerdown','touchstart'])$('stage').addEventListener(ev,()=>{if(isFs())wake()},{passive:true});
+for(const ev of ['pointermove','pointerdown','touchstart'])$('stage').addEventListener(ev,()=>{if(isFs())showBar()},{passive:true});
 
 // ---- heads-up display
 function hud(){
@@ -1245,7 +1309,7 @@ $('bPass').onclick=()=>{if(S.pw)copyText(S.pw,'WiFi password copied: '+S.pw)};
 async function status(){
   try{const s=await (await fetch('/status',{cache:'no-store'})).json();
     S.live=s.connected;S.proto=(s.protocol||'').toUpperCase();
-    if(s.protocol==='jegoat'&&!S.jgDone){S.jgDone=true;S.auto=false;$('bAuto').classList.remove('on')}   // its tilt sensor makes the picture swing about; press Auto-level to turn it on
+    if(s.protocol==='jegoat'&&!S.jgDone){S.jgDone=true;S.auto=false;showAuto()}   // its tilt sensor makes the picture swing about; press Auto-level to turn it on
     $('dot').className='led '+(s.connected?'g':'a');
     $('stt').textContent=s.diagnosing?'Running diagnostics…':s.connected?`${S.proto} · ${s.width}×${s.height} · ${s.fps.toFixed(0)} FPS`:s.state==='searching'?'Searching for scope…':`Found ${S.proto} · awaiting video…`;
     $('bDiag').disabled=$('bDiag0').disabled=s.diagnosing;
@@ -1309,7 +1373,7 @@ def make_handler(cam, saver=None, app_mode=False, restart=None, immersive=None):
             if u.path == "/shutdown" and not app_mode:
                 self._send(200, b"{}", "application/json")
                 log("[app] shutting down (another copy is taking over)")
-                threading.Timer(0.2, os._exit, args=(0,)).start()
+                threading.Timer(0.2, lambda: (atexit._run_exitfuncs(), os._exit(0))).start()
                 return
             if u.path == "/wake":
                 if app_mode:
@@ -1451,6 +1515,9 @@ def main():
     if srv is None:
         raise SystemExit(f"No free port between {a.port} and {a.port + 19}; try --port 9000")
 
+    for name in ("SIGTERM", "SIGHUP"):           # stopped by a newer copy, or its window closed: leave tidily
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), lambda *_: sys.exit(0))
     cam.start()
     if a.wake:
         cam.wake()
@@ -1470,8 +1537,10 @@ def restart_self():
         [x for x in sys.argv[1:] if x != "--restarted"] + ["--restarted"]
     sys.stdout.flush()
     if os.name == "nt":          # Windows has no real exec: start new, then exit
+        atexit._run_exitfuncs()
         subprocess.Popen(args)
         os._exit(0)
+    atexit._run_exitfuncs()      # exec skips these: say goodbye to the camera first
     os.execv(sys.executable, args)
 
 

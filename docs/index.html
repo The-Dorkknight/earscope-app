@@ -138,11 +138,13 @@ footer p{margin:0 0 6px}
       <div class="card"><span class="ico">🔒</span><h3>No vendor app</h3>
         <p class="mut">No trackers, ads, analytics or accounts. The Android app asks for network access only.</p></div>
       <div class="card"><span class="ico">🔎</span><h3>Finds your scope</h3>
-        <p class="mut">Speaks both known protocols, NE3 and NE7, and detects which one your scope uses.</p></div>
+        <p class="mut">Speaks twelve camera protocols and detects which one yours uses.</p></div>
       <div class="card"><span class="ico">🧭</span><h3>Auto-level</h3>
         <p class="mut">Uses the scope's built-in tilt sensor to keep the picture the right way up.</p></div>
+      <div class="card"><span class="ico">🖥️</span><h3>Edge-to-edge full screen</h3>
+        <p class="mut">The picture fills the display at any tilt. The controls fade away.</p></div>
       <div class="card"><span class="ico">📸</span><h3>Snapshots and video</h3>
-        <p class="mut">Full camera resolution, fullscreen mode, and Square and Circle views. Save stills and recordings.</p></div>
+        <p class="mut">Save stills and recordings, up to full camera resolution.</p></div>
       <div class="card"><span class="ico">🩺</span><h3>Built-in diagnostics</h3>
         <p class="mut">A Log panel with one-click network tests, Reconnect and Restart buttons.</p></div>
       <div class="card"><span class="ico">🪶</span><h3>Tiny</h3>
@@ -154,6 +156,8 @@ footer p{margin:0 0 6px}
 <section id="screens">
   <div class="wrap">
     <h2>Screenshots</h2>
+    <figure style="margin-bottom:16px"><img src="images/gui-fullscreen.webp" alt="Full screen, the picture filling the display" loading="lazy" width="1280" height="720" style="height:auto;width:100%">
+      <figcaption>Full screen, edge to edge. Simulated camera with a test pattern.</figcaption></figure>
     <div class="shots">
       <figure><img src="images/gui-desktop.webp" alt="The viewer in a desktop browser" loading="lazy" width="1280" height="800">
         <figcaption>On a computer. Shown with a test pattern in place of a real ear.</figcaption></figure>
@@ -185,6 +189,7 @@ footer p{margin:0 0 6px}
           <li>Double-click <code>TmuEarViolator4000-Linux.sh</code>, <code>-Windows.bat</code> or <code>-Mac.command</code>. A browser tab opens with the picture.</li>
         </ol>
         <pre><code>python3 src/earscope/ne3web.py</code></pre>
+        <p class="mut"><a href="EarViolator4000-manual.pdf">📘 The whole manual as one PDF</a></p>
         <p class="mut">A plain MJPEG stream for VLC or OBS is at <code>http://localhost:8080/stream.mjpg</code>.</p>
       </div>
     </div>

@@ -6,6 +6,7 @@
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -45,6 +46,9 @@ def main():
         jpg = get("/snapshot.jpg") if checks["streaming"] else b""
         checks["snapshot is a JPEG ending at FFD9"] = jpg[:2] == b"\xff\xd8" and jpg[-2:] == b"\xff\xd9"
         page = get("/").decode("utf-8", "replace")
+        names = re.findall(r"^\s*(?:async )?function (\w+)\(", page, re.M)
+        twice = sorted({n for n in names if names.count(n) > 1})
+        checks["every page function name is used once" + (f" (twice: {twice})" if twice else "")] = len(names) > 20 and not twice
         checks["disclaimer present"] = 'id="disc"' in page
         for name, passed in checks.items():
             print(("PASS " if passed else "FAIL ") + name)

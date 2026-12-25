@@ -21,6 +21,8 @@ The Wifiview, Soulear, EarVision (JEGOAT) and EarFairy protocols in
 `src/earscope/families.py` were written from the protocol descriptions and
 source comments published by:
 
+- [raunak51299/Endoscope-Hacking](https://github.com/raunak51299/Endoscope-Hacking) (no licence file seen, so facts only, no code copied):
+  packet layout, keep-alive timing and the read-only device query of a real iTiMO-0877.
 - [rbeilvert/otoscope](https://github.com/rbeilvert/otoscope) (GPL-3.0): an
   Android app that documents all four families, including the Bluetooth "knock"
   for EarVision scopes. **No code was copied**; only protocol facts (ports,
